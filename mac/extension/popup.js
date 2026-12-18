@@ -1,4 +1,4 @@
-// TA-LiveDub — popup của extension.
+// Dat-LiveDub — popup của extension.
 const $ = (id) => document.getElementById(id);
 let tabId = null;
 let dubbing = false;
@@ -61,7 +61,7 @@ async function refresh() {
 }
 
 $('pair').addEventListener('click', async () => {
-  $('status').textContent = 'Hãy bấm "Cho phép" trong app TA-LiveDub…';
+  $('status').textContent = 'Hãy bấm "Cho phép" trong app Dat-LiveDub…';
   const r = await ask({ type: 'pair' });
   $('status').textContent = r.ok ? 'Ghép đôi xong.' : r.text;
   refresh();

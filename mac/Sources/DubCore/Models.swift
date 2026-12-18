@@ -75,6 +75,8 @@ public enum TextNormalizer {
 public enum TranslateTier: String, CaseIterable, Identifiable {
     /// Model chạy trên máy (chọn 1 trong 3 model nhỏ). rawValue "fast" giữ như cũ.
     case fast
+    /// Existing shared local MLX inference server; no bundled model download.
+    case omlx
     /// LM Studio chạy ở máy khác trong cùng mạng (máy này không cần tải model).
     case lan
     /// Gọi API (Claude, OpenAI…).
@@ -82,7 +84,8 @@ public enum TranslateTier: String, CaseIterable, Identifiable {
     public var id: String { rawValue }
     public var title: String {
         switch self {
-        case .fast: return "Trên máy"
+        case .fast: return "Tích hợp"
+        case .omlx: return "oMLX"
         case .lan: return "Máy khác"
         case .api: return "API"
         }

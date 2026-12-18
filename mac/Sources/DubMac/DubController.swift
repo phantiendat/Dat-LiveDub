@@ -57,6 +57,9 @@ final class DubController: ObservableObject {
     @Published var showSetup = false
     @Published private(set) var piperVoice = NeuralBackend(kind: .piper)
     @Published private(set) var vieneuVoice = NeuralBackend(kind: .vieneu)
+    @Published private(set) var sharedVoiceReady = false
+    @Published private(set) var checkingSharedVoice = false
+    private var lastSharedVoiceCheck = Date.distantPast
 
     // Máy ngoài (TA-LiveSub Server).
     let link = RemoteLinkState()
@@ -152,6 +155,7 @@ final class DubController: ObservableObject {
         if !LlamaServer.isInstalled(settings.localModel),
            let m = LocalModel.allCases.first(where: { LlamaServer.isInstalled($0) }) { settings.localModel = m }
         warmUpTranslator()
+        checkSharedVoice(force: true)
         uiTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.uiTick() }
         }
@@ -183,6 +187,7 @@ final class DubController: ObservableObject {
         if vk != lastVoiceKey {
             lastVoiceKey = vk
             clips.removeAll()
+            synthFailures.removeAll()
             prefetch()
         }
         let tk = "\(settings.compute)|\(settings.cacheModelKey)|\(settings.language.rawValue)|\(settings.names)|\(settings.liveFilter)"
@@ -191,7 +196,7 @@ final class DubController: ObservableObject {
             lastTranslateKey = tk
             if !first {
                 // Dịch bằng máy khác → tắt model trên máy này cho nhẹ RAM.
-                if settings.tier == .lan || settings.useRemote { LlamaServer.shared.stop() }
+                if settings.tier != .fast || settings.useRemote { LlamaServer.shared.stop() }
                 warmUpTranslator()
                 if store != nil { status = "Đổi cách dịch: bấm \"Dịch lại\" để dịch lại bằng cài đặt mới." }
             }
@@ -206,7 +211,7 @@ final class DubController: ObservableObject {
         }
         switch settings.voiceEngine {
         case .piper where piperVoice.isAvailable: return piperVoice
-        case .vieneu where vieneuVoice.isAvailable: return vieneuVoice
+        case .vieneu where sharedVoiceReady && vieneuVoice.isAvailable: return vieneuVoice
         default: return appleVoice
         }
     }
@@ -220,9 +225,27 @@ final class DubController: ObservableObject {
         } else {
             warmUpTranslator()
         }
-        if settings.voiceEngine == .apple {
-            if piperVoice.isAvailable { settings.voiceEngine = .piper }
-            else if vieneuVoice.isAvailable { settings.voiceEngine = .vieneu }
+        checkSharedVoice(force: true)
+    }
+
+    /// Poll only the loopback health endpoint; never start, download, or stop the shared model.
+    func checkSharedVoice(force: Bool = false) {
+        guard settings.voiceEngine == .vieneu, !checkingSharedVoice,
+              force || Date().timeIntervalSince(lastSharedVoiceCheck) >= 8 else { return }
+        checkingSharedVoice = true
+        lastSharedVoiceCheck = Date()
+        Task { [weak self] in
+            let ready = await SharedVieneu.healthy()
+            guard let self else { return }
+            self.checkingSharedVoice = false
+            if ready && !self.vieneuVoice.isAvailable {
+                self.vieneuVoice = NeuralBackend(kind: .vieneu)
+            }
+            let usable = ready && self.vieneuVoice.isAvailable
+            if usable != self.sharedVoiceReady {
+                self.sharedVoiceReady = usable
+                self.applySettings()
+            }
         }
     }
 
@@ -328,6 +351,8 @@ final class DubController: ObservableObject {
                 status = remoteSession.connected ? "Đang dịch trên máy ngoài…" : "Đang kết nối máy ngoài (TA-LiveSub Server)…"
             } else if settings.tier == .fast, !LlamaServer.shared.isReady(settings.localModel) {
                 status = "Đang bật model dịch \(settings.localModel.title) (lần đầu mất 5–60 giây)…"
+            } else if settings.tier == .omlx {
+                status = "Đang kết nối oMLX trên máy này…"
             } else if settings.tier == .lan {
                 status = "Đang kết nối LM Studio ở máy khác (lần đầu máy kia nạp model mất vài chục giây)…"
             }
@@ -341,7 +366,9 @@ final class DubController: ObservableObject {
                                  names: settings.nameList, safe: settings.liveFilter)
         let started = Date()
         await withTaskGroup(of: Void.self) { group in
-            for w in 0..<Self.translateWorkers {
+            // One worker for oMLX shared with LiveSub; preserve existing two-worker path elsewhere.
+            let workers = settings.tier == .omlx && !settings.useRemote ? 1 : Self.translateWorkers
+            for w in 0..<workers {
                 group.addTask { [weak self] in await self?.translateWorker(gen: gen, bt: bt, worker: w) }
             }
         }
@@ -448,6 +475,7 @@ final class DubController: ObservableObject {
             do {
                 try await Task.detached { try session.connectNow(timeout: 4) }.value
             } catch {
+                if settings.tier == .omlx { return try await settings.makeTranslator() }
                 let m = settings.localModel
                 guard LlamaServer.isInstalled(m) else {
                     throw TranslatorError.server("\(error.localizedDescription). Mở TA-LiveSub Server trên máy ngoài.")
@@ -555,6 +583,11 @@ final class DubController: ObservableObject {
                 guard let self else { return }
                 guard gen == self.generation else { return }   // đã nạp phụ đề khác: synthBusy đã xoá lúc nạp
                 self.synthBusy[idx] = nil
+                // If service health or voice changed during the request, ignore stale output.
+                guard let current = self.store, idx < current.count, self.clipKey(current[idx]) == key else {
+                    self.prefetch()
+                    return
+                }
                 if let clip { self.clips[idx] = (key, clip); self.synthFailures[idx] = nil }
                 else {
                     self.synthFailures[idx, default: 0] += 1
@@ -601,6 +634,7 @@ final class DubController: ObservableObject {
     }
 
     private func uiTick() {
+        checkSharedVoice()
         let t = clock.time()
         if source == .manual, clock.playing, t >= duration + 1 {
             clock.pause()
@@ -883,7 +917,7 @@ final class DubController: ObservableObject {
     private var holdMoved = Date()
     private var lastRepause = Date.distantPast
     private var modelLoading: Bool {
-        status.hasPrefix("Đang bật model") || status.hasPrefix("Đang kết nối LM Studio") || status.hasPrefix("Đang kết nối máy ngoài")
+        status.hasPrefix("Đang bật model") || status.hasPrefix("Đang kết nối oMLX") || status.hasPrefix("Đang kết nối LM Studio") || status.hasPrefix("Đang kết nối máy ngoài")
     }
     /// Số câu đầu cần sẵn giọng trước khi phát.
     static let startBuffer = 4

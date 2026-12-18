@@ -39,11 +39,7 @@ enum AppPaths {
     /// → ~/Desktop/CLOUDE THƯ MỤC LÀM VIỆC/LiveDub → ~/Library/Application Support/TA-LiveDub.
     static let home: URL = {
         if let env = ProcessInfo.processInfo.environment["LIVEDUB_HOME"] { return URL(fileURLWithPath: env) }
-        let besideBuild = Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent()
-        if fm.fileExists(atPath: besideBuild.appendingPathComponent("Sources/DubCore").path) { return besideBuild }
-        let desktop = fm.homeDirectoryForCurrentUser.appendingPathComponent("Desktop/CLOUDE THƯ MỤC LÀM VIỆC/LiveDub")
-        if fm.fileExists(atPath: desktop.appendingPathComponent("Sources/DubCore").path) { return desktop }
-        return fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/TA-LiveDub")
+        return fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Dat-LiveDub")
     }()
 
     static var cache: URL {
@@ -72,7 +68,7 @@ enum AppPaths {
 enum DataLocation {
     static let key = "dataDirectory"
     private static var fm: FileManager { .default }
-    static let defaultPath = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("TA-LiveDub Data")
+    static let defaultPath = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Dat-LiveDub/Data")
 
     static func looksLikeData(_ u: URL) -> Bool {
         fm.fileExists(atPath: u.appendingPathComponent("tts").path)
@@ -117,8 +113,9 @@ enum DataLocation {
 
     /// Thư mục có bộ đọc giọng `kind` cài đủ (python + script); nil nếu chưa có ở đâu.
     static func voiceRoot(_ kind: NeuralBackend.Kind) -> URL? {
-        let venv = kind == .piper ? "tts/venv/bin/python" : "tts/vieneu-venv/bin/python"
-        let script = kind == .piper ? "tts/piper_server.py" : "tts/vieneu_server.py"
+        guard kind == .piper else { return nil }
+        let venv = "tts/venv/bin/python"
+        let script = "tts/piper_server.py"
         return roots().first {
             fm.fileExists(atPath: $0.appendingPathComponent(venv).path)
                 && fm.fileExists(atPath: $0.appendingPathComponent(script).path)
@@ -169,7 +166,7 @@ enum DataLocation {
 
 /// API key lưu trong Keychain (service riêng "LiveDub", không đụng key của LiveSub).
 enum Keychain {
-    static let service = "LiveDub"
+    static let service = "Dat-LiveDub"
 
     static func set(_ value: String, account: String) {
         let base: [String: Any] = [

@@ -1,4 +1,4 @@
-// TA-LiveDub — chạy TRONG trang YouTube ("world": "MAIN") để đọc danh sách phụ đề của trình phát
+// Dat-LiveDub — chạy TRONG trang YouTube ("world": "MAIN") để đọc danh sách phụ đề của trình phát
 // và tải phụ đề kèm mốc thời gian. Chỉ nói chuyện với yt-content.js qua window.postMessage.
 (() => {
   if (window.__liveDubHook) return;

@@ -45,7 +45,7 @@ struct SettingsColumn: View {
             HStack(spacing: 12) {
                 LogoMark(size: 38).shadow(color: .white.opacity(0.3), radius: 8)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("TA-LIVEDUB").font(.system(size: 11, weight: .medium)).kerning(5).foregroundStyle(Theme.gold)
+                    Text("DAT-LIVEDUB").font(.system(size: 11, weight: .medium)).kerning(5).foregroundStyle(Theme.gold)
                     Text("Cài đặt").font(Theme.heading(28)).foregroundStyle(.white)
                 }
             }
@@ -94,6 +94,8 @@ struct SettingsPanel: View {
                 }
                 .pickerStyle(.segmented)
                 switch s.tier {
+                case .omlx:
+                    OMLXRows()
                 case .fast:
                     Picker("Model dịch", selection: $s.localModel) {
                         ForEach(LocalModel.allCases) { m in
@@ -140,10 +142,12 @@ struct SettingsPanel: View {
                     } else { missing("Chưa cài giọng Piper → đang dùng giọng Apple.")
                         Button("Cài giọng…") { c.showSetup = true } }
                 case .vieneu:
-                    if c.vieneuVoice.isAvailable {
-                        voicePicker(c.vieneuVoice.voices, selection: $s.vieneuVoiceID)
-                    } else { missing("Chưa cài giọng VieNeu → đang dùng giọng Apple.")
-                        Button("Cài giọng…") { c.showSetup = true } }
+                    voicePicker(c.vieneuVoice.voices, selection: $s.vieneuVoiceID)
+                    if c.sharedVoiceReady {
+                        Text("VieNeu v3 Turbo dùng chung: sẵn sàng (cổng \(SharedVieneu.port)).").font(.caption).foregroundStyle(.green)
+                    } else { missing("VieNeu dùng chung chưa sẵn sàng; tạm đọc Apple. Bật server theo README Dat-LiveSub.") }
+                    Button(c.checkingSharedVoice ? "Đang kiểm tra…" : "Kiểm tra VieNeu") { c.checkSharedVoice(force: true) }
+                        .disabled(c.checkingSharedVoice)
                 case .apple:
                     Picker("Giọng", selection: $s.appleVoiceID) {
                         Text("Mặc định").tag("")
@@ -356,7 +360,7 @@ struct MainPanel: View {
                 .frame(minHeight: 120, maxHeight: 200)
                 .overlay(alignment: .topLeading) {
                     if srtText.isEmpty {
-                        Text("Dán nội dung file .srt / .vtt vào đây… (hoặc mở YouTube trong Chrome và bấm \"Lồng tiếng video này\")")
+                        Text("Dán nội dung file .srt / .vtt vào đây… (hoặc mở YouTube trong Brave/Chrome/Edge và bấm \"Lồng tiếng video này\")")
                             .foregroundStyle(.white.opacity(0.35)).padding(14).allowsHitTesting(false)
                     }
                 }
@@ -454,7 +458,7 @@ struct HeroCard: View {
     }
 
     private var title: String {
-        if c.source == .chrome { return c.title.isEmpty ? "Video trên Chrome" : c.title }
+        if c.source == .chrome { return c.title.isEmpty ? "Video trên trình duyệt" : c.title }
         return c.title.isEmpty ? "Chưa có video" : c.title
     }
 }
@@ -464,8 +468,8 @@ struct EmptyHint: View {
     var body: some View {
         VStack(spacing: 14) {
             LogoMark(size: 70).opacity(0.85)
-            Text("Mở video YouTube trong Chrome").font(Theme.heading(18)).foregroundStyle(.white)
-            Text("Bấm biểu tượng TA-LiveDub trên thanh Chrome → \"Lồng tiếng video này\".\nApp tự dịch và đọc giọng Việt theo video.")
+            Text("Mở video YouTube trong Brave/Chrome/Edge").font(Theme.heading(18)).foregroundStyle(.white)
+            Text("Bấm biểu tượng Dat-LiveDub trên thanh trình duyệt → \"Lồng tiếng video này\".\nApp tự dịch và đọc giọng Việt theo video.")
                 .multilineTextAlignment(.center).font(.system(size: 13)).foregroundStyle(Theme.text2)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -598,7 +602,7 @@ struct ExtensionSection: View {
     @EnvironmentObject var bridge: BridgeServer
 
     var body: some View {
-        Section("Nguồn: Chrome (extension)") {
+        Section("Nguồn: YouTube (extension Chromium)") {
             if let err = bridge.lastError {
                 Label(err, systemImage: "xmark.octagon").foregroundStyle(.red).font(.caption)
             }
@@ -615,7 +619,11 @@ struct ExtensionSection: View {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
                             Text("1.")
-                            Button("Mở trang extension của Chrome") { openChromeExtensions() }
+                            Menu("Mở trang extension") {
+                                Button("Brave") { openExtensions("com.brave.Browser", "brave", "Brave") }
+                                Button("Chrome") { openExtensions("com.google.Chrome", "chrome", "Chrome") }
+                                Button("Edge") { openExtensions("com.microsoft.edgemac", "edge", "Edge") }
+                            }
                         }
                         Text("2. Bật \"Developer mode\" ở góc trên bên phải trang đó.")
                         HStack {
@@ -626,7 +634,7 @@ struct ExtensionSection: View {
                             }
                         }
                         Text("   Bấm \"Load unpacked\" → nhấn ⌘⇧G → dán (⌘V) → Enter → bấm \"Select\".")
-                        Text("4. Ghim biểu tượng TA-LiveDub trên thanh Chrome (hình mảnh ghép), bấm vào nó → \"Ghép đôi với app\" → app hỏi thì bấm Cho phép.")
+                        Text("4. Ghim biểu tượng Dat-LiveDub trên thanh trình duyệt (hình mảnh ghép), bấm vào nó → \"Ghép đôi với app\" → app hỏi thì bấm Cho phép.")
                         if let chromeMissing { Text(chromeMissing).foregroundStyle(.red) }
                     }
                     .font(.caption)
@@ -641,14 +649,15 @@ struct ExtensionSection: View {
     @State private var copied = false
     @State private var chromeMissing: String?
 
-    /// Mở chrome://extensions trong Chrome (trang chrome:// chỉ Chrome mở được, không mở qua trình duyệt mặc định).
-    private func openChromeExtensions() {
-        guard let chrome = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.google.Chrome") else {
-            chromeMissing = "Không thấy Google Chrome trên máy. Cài Chrome rồi thử lại."
+    /// Mở chrome://extensions trong Brave/Chrome/Edge (trang chrome:// chỉ Chrome mở được, không mở qua trình duyệt mặc định).
+    private func openExtensions(_ bundle: String, _ scheme: String, _ name: String) {
+        guard let browser = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle),
+              let url = URL(string: scheme + "://extensions/") else {
+            chromeMissing = "Không thấy \(name) trên máy."
             return
         }
         chromeMissing = nil
-        NSWorkspace.shared.open([URL(string: "chrome://extensions/")!], withApplicationAt: chrome,
+        NSWorkspace.shared.open([url], withApplicationAt: browser,
                                 configuration: NSWorkspace.OpenConfiguration())
     }
 

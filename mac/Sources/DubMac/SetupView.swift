@@ -10,9 +10,9 @@ struct SetupView: View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Cài đặt model AI & giọng đọc").font(.title2.bold())
-                Text("Tích chọn mục muốn dùng, app tự tải và cài. Cần mạng trong lúc tải; tải xong dịch và đọc hoàn toàn trên máy.")
+                Text("oMLX/Gemma 4 E4B và VieNeu dùng chung cài ngoài app; các mục bên dưới chỉ là tuỳ chọn, không được tự chọn.")
                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                Text("Không muốn tải model dịch? Bấm \"Để sau\" rồi chọn Dịch → **Máy khác** để dùng LM Studio của máy khác cùng mạng.")
+                Text("Chọn oMLX ở mục Dịch và khởi động VieNeu theo hướng dẫn Dat-LiveSub. Không cần cài lại model.")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
 
@@ -39,11 +39,11 @@ struct SetupView: View {
                 .padding(6)
             }
 
-            Text("Model AI dịch (chọn ít nhất 1)").font(.headline)
+            Text("Model tích hợp (tuỳ chọn, không cần với oMLX)").font(.headline)
             VStack(spacing: 8) {
                 ForEach(SetupItem.models) { SetupRow(item: $0, setup: setup) }
             }
-            Text("Giọng đọc (không cài thì dùng giọng Apple có sẵn)").font(.headline)
+            Text("Piper (tuỳ chọn; VieNeu dùng chung cài ngoài app)").font(.headline)
             VStack(spacing: 8) {
                 ForEach(SetupItem.voices) { SetupRow(item: $0, setup: setup) }
             }

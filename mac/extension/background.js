@@ -1,6 +1,6 @@
-// TA-LiveDub — service worker: cầu nối giữa tab YouTube và app trên máy (chỉ 127.0.0.1, không qua máy chủ nào khác).
-const APP = 'http://127.0.0.1:38600';
-const WS_URL = 'ws://127.0.0.1:38600/v1/ws';
+// Dat-LiveDub — service worker: cầu nối giữa tab YouTube và app trên máy (chỉ 127.0.0.1, không qua máy chủ nào khác).
+const APP = 'http://127.0.0.1:38601';
+const WS_URL = 'ws://127.0.0.1:38601/v1/ws';
 
 const ports = new Map();   // tabId → port của content script
 let activeTab = null;      // tab đang lồng tiếng
@@ -31,6 +31,7 @@ async function api(path, body, method = 'POST') {
 async function hello() {
   try {
     const r = await api('/v1/hello', null, 'GET');
+    if (r.status !== 200 || r.json.app !== "Dat-LiveDub") return { online: false, paired: false, info: {} };
     return { online: true, paired: !!r.json.paired, info: r.json };
   } catch (_) {
     return { online: false, paired: false, info: {} };
@@ -39,6 +40,8 @@ async function hello() {
 
 async function pair() {
   try {
+    const h = await hello();
+    if (!h.online) return { ok: false, text: "Chưa mở app Dat-LiveDub." };
     const r = await api('/v1/pair', { extId: chrome.runtime.id });
     if (r.status === 200 && r.json.token) {
       await chrome.storage.local.set({ token: r.json.token });
@@ -47,7 +50,7 @@ async function pair() {
     }
     return { ok: false, text: r.json.error || `Lỗi ${r.status}` };
   } catch (_) {
-    return { ok: false, text: 'Chưa mở app TA-LiveDub.' };
+    return { ok: false, text: 'Chưa mở app Dat-LiveDub.' };
   }
 }
 
@@ -118,7 +121,7 @@ chrome.runtime.onConnect.addListener((port) => {
           const r = await api('/v1/video', m.payload);
           if (r.status === 401) lastStatus = 'Chưa ghép đôi với app.';
         } catch (_) {
-          lastStatus = 'Chưa mở app TA-LiveDub.';
+          lastStatus = 'Chưa mở app Dat-LiveDub.';
         }
         break;
       }

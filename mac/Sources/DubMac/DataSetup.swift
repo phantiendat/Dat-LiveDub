@@ -15,7 +15,6 @@ enum Downloads {
     static let llamaTag = "b12819"
     static let llama = "https://github.com/ggml-org/llama.cpp/releases/download/\(llamaTag)/llama-\(llamaTag)-bin-macos-arm64.tar.gz"
     static let piperPackage = "piper-tts==1.8.0"
-    static let vieneuPackage = "vieneu==3.8.5"
 
     /// Giọng Piper: (tên file trong models/piper, URL không kèm đuôi, dung lượng .onnx)
     static let piperVoices: [(file: String, url: String, bytes: Int64)] = {
@@ -33,17 +32,16 @@ enum Downloads {
 
 enum SetupItem: Hashable, Identifiable {
     case model(LocalModel)
-    case piper, vieneu
+    case piper
 
-    static let all: [SetupItem] = LocalModel.allCases.map { .model($0) } + [.piper, .vieneu]
+    static let all: [SetupItem] = LocalModel.allCases.map { .model($0) } + [.piper]
     static let models: [SetupItem] = LocalModel.allCases.map { .model($0) }
-    static let voices: [SetupItem] = [.piper, .vieneu]
+    static let voices: [SetupItem] = [.piper]
 
     var id: String {
         switch self {
         case .model(let m): return "model-\(m.rawValue)"
         case .piper: return "piper"
-        case .vieneu: return "vieneu"
         }
     }
 
@@ -51,7 +49,6 @@ enum SetupItem: Hashable, Identifiable {
         switch self {
         case .model(let m): return m.title
         case .piper: return "Giọng Piper (nhanh, nhẹ máy)"
-        case .vieneu: return "Giọng VieNeu (tự nhiên nhất)"
         }
     }
 
@@ -61,7 +58,6 @@ enum SetupItem: Hashable, Identifiable {
         case .model(.gemma4E4B): return "Dịch đúng nghĩa và tự nhiên nhất. Nên có từ 16 GB RAM."
         case .model(.qwen35_4B): return "Tốc độ như Gemma 3 4B, đôi chỗ sai nghĩa."
         case .piper: return "6 giọng nam/nữ, đọc gần như tức thì. Nên chọn cho máy yếu hoặc video nói nhanh."
-        case .vieneu: return "25 giọng tự nhiên, nhưng tốn máy hơn (máy chậm có lúc phải dừng video chờ giọng)."
         }
     }
 
@@ -70,11 +66,10 @@ enum SetupItem: Hashable, Identifiable {
         switch self {
         case .model(let m): return m.fileBytes + 40_000_000
         case .piper: return 510_000_000
-        case .vieneu: return 1_500_000_000
         }
     }
 
-    var recommended: Bool { self == .model(.gemma3_4B) || self == .piper }
+    var recommended: Bool { false }
 
     /// Đã có ở thư mục `d` (không xét thư mục khác).
     func isInstalled(in d: URL) -> Bool {
@@ -87,9 +82,6 @@ enum SetupItem: Hashable, Identifiable {
         case .piper:
             return has("tts/venv/bin/python") && has("tts/piper_server.py")
                 && Downloads.piperVoices.allSatisfy { has("models/piper/\($0.file).onnx") && has("models/piper/\($0.file).onnx.json") }
-        case .vieneu:
-            return has("tts/vieneu-venv/bin/python") && has("tts/vieneu_server.py")
-                && has("models/hf/hub/models--pnnbao-ump--VieNeu-TTS-v3-Turbo")
         }
     }
 
@@ -97,7 +89,7 @@ enum SetupItem: Hashable, Identifiable {
     var isAvailable: Bool {
         switch self {
         case .model(let m): return LlamaServer.isInstalled(m)
-        case .piper, .vieneu: return DataLocation.roots().contains { isInstalled(in: $0) }
+        case .piper: return DataLocation.roots().contains { isInstalled(in: $0) }
         }
     }
 }
@@ -160,7 +152,7 @@ final class SetupManager: ObservableObject {
             else { states[item] = .notInstalled }
         }
         // Lần đầu: đề xuất sẵn Gemma 3 4B + Piper (nhẹ nhất).
-        selected = Set(SetupItem.all.filter { $0.recommended && states[$0]?.isInstalled != true })
+        selected = [] // do not download models by default
     }
 
     func toggle(_ item: SetupItem, _ on: Bool) {
@@ -182,7 +174,7 @@ final class SetupManager: ObservableObject {
         }
         // Thư mục trống hoặc đã là thư mục dữ liệu → dùng luôn; còn lại tạo thư mục con riêng cho gọn.
         let empty = ((try? fm.contentsOfDirectory(atPath: picked.path)) ?? []).filter { !$0.hasPrefix(".") }.isEmpty
-        let target = (empty || DataLocation.looksLikeData(picked)) ? picked : picked.appendingPathComponent("TA-LiveDub Data")
+        let target = (empty || DataLocation.looksLikeData(picked)) ? picked : picked.appendingPathComponent("Dat-LiveDub Data")
         try? fm.createDirectory(at: target, withIntermediateDirectories: true)
         DataLocation.set(target)
         root = target
@@ -205,7 +197,6 @@ final class SetupManager: ObservableObject {
                     switch item {
                     case .model(let m): try await installModel(m)
                     case .piper: try await installPiper()
-                    case .vieneu: try await installVieneu()
                     }
                     states[item] = item.isInstalled(in: root) ? .installed(shared: false)
                         : .failed("Cài xong nhưng thiếu file, bấm cài lại.")
@@ -257,26 +248,6 @@ final class SetupManager: ObservableObject {
             let label = "Tải giọng \(i + 1)/\(voices.count)"
             try await download(v.url + ".onnx.json", to: path("models/piper/\(v.file).onnx.json"), approx: 8_000, item: item, label: label)
             try await download(v.url + ".onnx", to: path("models/piper/\(v.file).onnx"), approx: v.bytes, item: item, label: label)
-        }
-    }
-
-    private func installVieneu() async throws {
-        let item = SetupItem.vieneu
-        try await ensurePython(item)
-        try await makeVenv("vieneu-venv", package: Downloads.vieneuPackage, item: item)
-        try copyScript("vieneu_server")
-        // Tạo model một lần để thư viện tự tải về models/hf, rồi đọc thử một câu.
-        let hf = path("models/hf")
-        try fm.createDirectory(at: hf, withIntermediateDirectories: true)
-        let code = """
-        from vieneu import Vieneu
-        tts = Vieneu(mode="v3turbo", precision="fp32")
-        tts.infer("Xin chào.", voice=tts.get_preset_voice(None), show_progress=False)
-        print("ok")
-        """
-        try await withFolderProgress(hf, approx: 600_000_000, item: item, label: "Tải model giọng VieNeu") {
-            try await self.run(self.path("tts/vieneu-venv/bin/python").path, ["-c", code],
-                               env: ["HF_HOME": hf.path, "HF_HUB_DISABLE_TELEMETRY": "1"])
         }
     }
 

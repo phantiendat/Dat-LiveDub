@@ -4,12 +4,14 @@ import DubCore
 import Combine
 import Foundation
 
-/// Cài đặt của LiveDub (UserDefaults của bundle `local.livedub.translator`, tách khỏi LiveSub).
+/// Cài đặt của LiveDub (UserDefaults của bundle `local.datlivedub.translator`, tách khỏi LiveSub).
 final class DubSettings: ObservableObject {
     private let d = UserDefaults.standard
 
     @Published var tier: TranslateTier { didSet { d.set(tier.rawValue, forKey: "tier") } }
     /// Model dịch trên máy.
+    @Published var omlxURL: String { didSet { d.set(omlxURL, forKey: "omlxURL") } }
+    @Published var omlxModel: String { didSet { d.set(omlxModel, forKey: "omlxModel") } }
     @Published var localModel: LocalModel { didSet { d.set(localModel.rawValue, forKey: "localModel") } }
     @Published var language: SourceLanguage { didSet { d.set(language.rawValue, forKey: "language") } }
     @Published var names: String { didSet { d.set(names, forKey: "names") } }
@@ -47,7 +49,9 @@ final class DubSettings: ObservableObject {
     var useRemote: Bool { compute == "remote" }
 
     init() {
-        tier = TranslateTier(rawValue: d.string(forKey: "tier") ?? "") ?? .fast   // "premium" cũ (12B đã xoá) → trên máy
+        tier = TranslateTier(rawValue: d.string(forKey: "tier") ?? "") ?? .omlx
+        omlxURL = d.string(forKey: "omlxURL") ?? "http://127.0.0.1:8000/v1"
+        omlxModel = d.string(forKey: "omlxModel") ?? ""
         localModel = LocalModel(rawValue: d.string(forKey: "localModel") ?? "") ?? .gemma3_4B
         language = SourceLanguage(rawValue: d.string(forKey: "language") ?? "") ?? .english
         names = d.string(forKey: "names") ?? ""
@@ -60,7 +64,7 @@ final class DubSettings: ObservableObject {
         lanURL = d.string(forKey: "lanURL") ?? ""
         lanModel = d.string(forKey: "lanModel") ?? ""
         lanKey = Keychain.get(account: "lan-lmstudio")
-        voiceEngine = SpeechEngineKind(rawValue: d.string(forKey: "voiceEngine") ?? "") ?? .piper
+        voiceEngine = SpeechEngineKind(rawValue: d.string(forKey: "voiceEngine") ?? "") ?? .vieneu
         // 3.0 bỏ 3 giọng Piper giấy phép không rõ (Trầm Vang, Điềm Đạm, Alto Trầm) → chuyển sang Quang Huy như bản Windows.
         let piper = d.string(forKey: "piperVoiceID") ?? "csa2"
         piperVoiceID = ["tramvang", "diemdam", "altotram"].contains(piper) ? "csa2" : piper
@@ -100,6 +104,7 @@ final class DubSettings: ObservableObject {
         if useRemote { return (remoteCacheKey.isEmpty ? "srv" : remoteCacheKey) + "-" + Self.promptVersion }
         switch tier {
         case .fast: m = localModel.cacheKey
+        case .omlx: m = "omlx-\(omlxURL)-\(omlxModel)"
         case .lan: m = "lan-\(lanModel)"
         case .api: m = "api-\(apiModel)"
         }
@@ -112,6 +117,8 @@ final class DubSettings: ObservableObject {
         case .fast:
             try await LlamaServer.shared.ensureRunning(localModel)
             return OpenAICompatibleTranslator(baseURL: LlamaServer.baseURL, apiKey: nil, model: "local", disableReasoning: true)
+        case .omlx:
+            return try OMLXLocal.translator(url: omlxURL, model: omlxModel)
         case .lan:
             return try await RemoteLM.makeTranslator(url: lanURL, model: lanModel, key: lanKey)
         case .api:

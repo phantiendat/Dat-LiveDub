@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "TA-LiveDub Companion",
+  "name": "Dat-LiveDub Companion",
   "version": "1.4.8",
-  "description": "Gửi phụ đề video đang xem sang app TA-LiveDub trên máy để lồng tiếng Việt.",
+  "description": "Gửi phụ đề video đang xem sang app Dat-LiveDub trên máy để lồng tiếng Việt.",
   "permissions": ["storage", "activeTab"],
   "host_permissions": ["http://127.0.0.1/*"],
   "background": { "service_worker": "background.js", "type": "module" },

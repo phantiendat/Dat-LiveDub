@@ -1,4 +1,4 @@
-// TA-LiveDub — content script (thế giới riêng của extension) trên YouTube.
+// Dat-LiveDub — content script (thế giới riêng của extension) trên YouTube.
 // - Nhận phụ đề từ yt-hook.js, chuyển cho background.
 // - Gửi vị trí video ~4 lần/giây khi đang lồng tiếng.
 // - Làm theo lệnh của app: hạ / trả tiếng video gốc, dừng, phát, tua, đổi tốc độ.
@@ -370,7 +370,7 @@
       const b = document.createElement('button');
       b.className = 'livedub-btn';
       b.type = 'button';
-      b.title = 'TA-LiveDub: lồng tiếng Việt video này';
+      b.title = 'Dat-LiveDub: lồng tiếng Việt video này';
       b.append(logo(), el('span', 'ld-label', 'Lồng tiếng'), el('span', 'ld-line'));
       b.addEventListener('click', (e) => { e.stopPropagation(); onButton(); });
       right.insertBefore(b, right.firstChild);
@@ -380,7 +380,7 @@
       const pnl = document.createElement('div');
       pnl.className = 'livedub-panel';
       const top = el('div', 'ld-top');
-      top.append(logo(), el('span', 'ld-brand', 'TA-LIVEDUB'), el('span', 'ld-pct'));
+      top.append(logo(), el('span', 'ld-brand', 'DAT-LIVEDUB'), el('span', 'ld-pct'));
       const bar = el('div', 'ld-bar');
       bar.append(el('div', 'ld-fill'));
       pnl.append(top, el('div', 'ld-text'), bar, el('div', 'ld-sub'));
@@ -399,8 +399,8 @@
   async function begin(auto) {
     if (showPanel) flash(auto ? 'Tự động lồng tiếng video mới…' : 'Đang lấy phụ đề…', 0);
     const h = await askBg('hello');
-    if (!h || !h.online) { flash(auto ? '' : 'Chưa mở app TA-LiveDub trên máy.'); return; }
-    if (!h.paired) { flash('Chưa ghép đôi: bấm biểu tượng TA-LiveDub trên thanh Chrome → "Ghép đôi với app".'); return; }
+    if (!h || !h.online) { flash(auto ? '' : 'Chưa mở app Dat-LiveDub trên máy.'); return; }
+    if (!h.paired) { flash('Chưa ghép đôi: bấm biểu tượng Dat-LiveDub trên thanh Chrome → "Ghép đôi với app".'); return; }
     const r = await startDub();
     if (!r.ok) flash(r.text);
     else if (r.cues) flash('');
@@ -446,7 +446,7 @@
       b.classList.toggle('on', dubbing);
       b.querySelector('.ld-label').textContent = v.btn;
       b.querySelector('.ld-line').style.width = (v.pct !== null && v.pct >= 0 && !v.ready) ? `${v.pct}%` : '0';
-      b.title = dubbing ? 'TA-LiveDub: bấm để dừng lồng tiếng' : 'TA-LiveDub: lồng tiếng Việt video này';
+      b.title = dubbing ? 'Dat-LiveDub: bấm để dừng lồng tiếng' : 'Dat-LiveDub: lồng tiếng Việt video này';
     }
     const pnl = document.querySelector('#movie_player .livedub-panel');
     if (!pnl) return;

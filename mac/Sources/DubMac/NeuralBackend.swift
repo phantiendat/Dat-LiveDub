@@ -99,7 +99,7 @@ final class NeuralBackend: SpeechBackend {
 
     init(kind: Kind, data given: URL? = nil) {
         // Thư mục có bộ đọc này (riêng của LiveDub, hoặc của TA-LiveSub nếu máy đã cài).
-        let data = given ?? DataLocation.voiceRoot(kind) ?? DataLocation.current()
+        let data = given ?? (kind == .piper ? DataLocation.voiceRoot(kind) : nil) ?? DataLocation.current()
         self.kind = kind
         self.data = data
         switch kind {
@@ -108,8 +108,8 @@ final class NeuralBackend: SpeechBackend {
             script = data.appendingPathComponent("tts/piper_server.py")
             voices = VoiceCatalog.piper(data: data)
         case .vieneu:
-            python = data.appendingPathComponent("tts/vieneu-venv/bin/python")
-            script = data.appendingPathComponent("tts/vieneu_server.py")
+            python = SharedVieneu.python
+            script = (Bundle.main.resourceURL ?? Bundle.main.bundleURL).appendingPathComponent("tts/vieneu_bridge.py")
             voices = VoiceCatalog.vieneu
         }
         io = DispatchQueue(label: "livedub.voice.\(kind)", qos: .userInitiated)
@@ -161,9 +161,6 @@ final class NeuralBackend: SpeechBackend {
     private func checkAvailable() -> Bool {
         let fm = FileManager.default
         guard fm.fileExists(atPath: python.path), fm.fileExists(atPath: script.path), !voices.isEmpty else { return false }
-        if kind == .vieneu {
-            return fm.fileExists(atPath: data.appendingPathComponent("models/hf/hub").path)
-        }
         return true
     }
 
@@ -175,12 +172,12 @@ final class NeuralBackend: SpeechBackend {
         p.executableURL = python
         p.arguments = [script.path]
         var env = ProcessInfo.processInfo.environment
-        env["HF_HOME"] = data.appendingPathComponent("models/hf").path   // model VieNeu nằm trong data
+        if kind == .vieneu { env["DAT_VIENEU_PORT"] = String(SharedVieneu.port) }
         env["HF_HUB_OFFLINE"] = "1"                                       // không kết nối mạng khi đọc
         env["HF_HUB_DISABLE_TELEMETRY"] = "1"
         env["PYTHONDONTWRITEBYTECODE"] = "1"                              // không ghi __pycache__ vào dữ liệu dùng chung
         p.environment = env
-        p.currentDirectoryURL = data
+        p.currentDirectoryURL = kind == .vieneu ? script.deletingLastPathComponent() : data
         let inPipe = Pipe(), outPipe = Pipe()
         p.standardInput = inPipe
         p.standardOutput = outPipe
