@@ -14,6 +14,19 @@ enum SharedVieneu {
         let value = Int(ProcessInfo.processInfo.environment["DAT_VIENEU_PORT"] ?? "") ?? 18766
         return (1024...65535).contains(value) ? value : 18766
     }
+    static func warmUp() {
+        Task {
+            var req = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/v1/audio/speech")!)
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try? JSONSerialization.data(withJSONObject: [
+                "model": "v3turbo", "input": "Xin chào.", "response_format": "pcm",
+                "speed": 1, "priority": "batch"
+            ])
+            req.timeoutInterval = 60
+            _ = try? await URLSession.shared.data(for: req)
+        }
+    }
     static func healthy() async -> Bool {
         var req = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/health")!)
         req.timeoutInterval = 2

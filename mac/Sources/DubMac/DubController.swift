@@ -94,6 +94,8 @@ final class DubController: ObservableObject {
     /// Câu đang chờ giọng → lúc gửi. Giọng trên máy: một câu một lúc; máy ngoài: bằng số luồng giọng của server.
     private var synthBusy: [Int: Date] = [:]
     private var synthInFlight: Int? { synthBusy.keys.min() }
+    private var bufferingDisabled = false
+    private var translationFailure: String?
     private var translateTask: Task<Void, Never>?
     private var generation = 0
     private var uiTimer: Timer?
@@ -274,6 +276,8 @@ final class DubController: ObservableObject {
 
     private func load(cues parsed: [Cue], videoId id: String, title: String) {
         generation += 1
+        translationFailure = nil
+        bufferingDisabled = false
         translateTask?.cancel()
         scheduler.stopVoice()
         clips.removeAll()
@@ -295,6 +299,9 @@ final class DubController: ObservableObject {
         scheduler.resync()
         publishCues()
         status = "Đã nạp \(s.count) câu" + (cached > 0 ? ", có sẵn \(cached) câu dịch trong cache." : ".")
+        if settings.voiceEngine == .vieneu && !settings.useRemote {
+            SharedVieneu.warmUp()
+        }
         startTranslation()
     }
 
@@ -396,9 +403,9 @@ final class DubController: ObservableObject {
         // Model ở máy khác (LM Studio qua mạng, TA-LiveSub Server) không tốn sức máy này → dịch luôn cả video.
         let far = settings.tier == .lan || translatingRemote
         if source == .chrome, !far, i < from || store[i].start > t + Self.translateAhead { return .wait }
-        // Ngay trước câu này chưa có bản dịch (mới mở video / vừa tua) → lô nhỏ 4 câu để nghe được sớm.
+        // Khi khởi động, dịch hai câu trước để có thể phát sớm.
         let fresh = i >= from && (i == from || !store[i - 1].isTranslated)
-        let size = fresh ? 4 : BatchTranslator.batchSize
+        let size = startHold ? 2 : (fresh ? 4 : BatchTranslator.batchSize)
         var batch: [Int] = []
         var j = i
         while j < store.count, open(j), batch.count < size {
@@ -452,6 +459,16 @@ final class DubController: ObservableObject {
                 prefetch()
             } catch {
                 guard gen == translateGen, !Task.isCancelled else { return }
+                if case TranslatorError.http(let code, _) = error, code == 401 || code == 403 {
+                    let message = "oMLX từ chối xác thực (HTTP \(code)). Kiểm tra khóa trong cài đặt dịch."
+                    translationFailure = message
+                    status = message
+                    holdPausedAt = nil
+                    startHold = false
+                    sendProgress()
+                    commandVideo(play: true)
+                    return
+                }
                 failures += 1
                 status = "Lỗi dịch: \(error.localizedDescription)"
                 if failures >= 3 {
@@ -855,7 +872,11 @@ final class DubController: ObservableObject {
         var info: [String: Any] = ["videoId": vid, "translated": translatedCount, "total": cues.count,
                                    "voiced": live.voicedAhead, "status": status,
                                    "hold": holdPausedAt != nil]   // true: video phải đứng chờ giọng, chưa cho phát
-        if modelLoading {
+        if let failure = translationFailure {
+            info["phase"] = "error"
+            info["hold"] = false
+            info["status"] = failure
+        } else if modelLoading {
             info["phase"] = "model"
         } else if holdPausedAt != nil {
             let a = voicedAhead(from: clock.time(), upTo: holdNeed)
@@ -944,8 +965,24 @@ final class DubController: ObservableObject {
         return (ready, total, next)
     }
 
+    private func startupAudioSeconds(from t: Double, count: Int) -> Double {
+        guard let store, count > 0 else { return 0 }
+        var i = max(store.index(atOrAfter: t), scheduler.nextIndex)
+        while i < store.count, store[i].start < t - 0.3 { i += 1 }
+        var seconds = 0.0, found = 0
+        while i < store.count, found < count {
+            if !noVoiceNeeded(i, store, now: t) {
+                guard let clip = validClip(i) else { break }
+                seconds += clip.duration
+                found += 1
+            }
+            i += 1
+        }
+        return seconds
+    }
+
     private func checkHold() {
-        guard source == .chrome, let store else { return }
+        guard source == .chrome, let store, translationFailure == nil, !bufferingDisabled else { return }
         let t = clock.time()
         if let since = holdPausedAt {
             let a = voicedAhead(from: t, upTo: holdNeed)
@@ -954,12 +991,21 @@ final class DubController: ObservableObject {
             // Bộ dịch làm câu ở xa (dịch hết video) không tính là "nhích": chỉ tính khi câu đang chờ còn chưa dịch.
             let waitingTranslation = a.next.map { !store[$0].isTranslated } ?? false
             let mark = a.ready * 1_000_000 + (waitingTranslation ? translatedCount : 0)
-            if mark != holdMark || modelLoading { holdMark = mark; holdMoved = Date() }
-            let stuck = Date().timeIntervalSince(holdMoved) > 120
+            if mark != holdMark { holdMark = mark; holdMoved = Date() }
+            let stuck = Date().timeIntervalSince(holdMoved) > 15
+            if startHold && (a.ready >= 2 || startupAudioSeconds(from: t, count: a.ready) >= 4) {
+                debugLog("chờ giọng: khởi động sau \(Int(Date().timeIntervalSince(since) * 1000)) ms (\(a.ready) câu)")
+                holdPausedAt = nil
+                startHold = false
+                sendProgress()
+                commandVideo(play: true)
+                return
+            }
             if a.ready >= a.total || stuck {
                 debugLog("chờ giọng: phát tiếp sau \(Int(Date().timeIntervalSince(since) * 1000)) ms (\(a.ready)/\(a.total) câu\(stuck ? ", đứng yên quá lâu" : ""))")
                 holdPausedAt = nil
                 startHold = false
+                if stuck { bufferingDisabled = true }
                 status = stuck ? "Giọng đọc không tiến triển, cho video phát tiếp." : "Bắt đầu lồng tiếng."
                 sendProgress()   // báo extension hết chờ trước khi ra lệnh phát
                 commandVideo(play: true)
@@ -977,9 +1023,12 @@ final class DubController: ObservableObject {
         }
         guard clock.playing else { return }
         if startHold {
+            let a = voicedAhead(from: t, upTo: Self.startBuffer)
+            if a.ready >= a.total || a.ready >= 2 || startupAudioSeconds(from: t, count: a.ready) >= 4 {
+                startHold = false
+                return
+            }
             holdNeed = Self.startBuffer
-            let a = voicedAhead(from: t, upTo: holdNeed)
-            if a.ready >= a.total { startHold = false; return }
             pauseForVoice()
             return
         }

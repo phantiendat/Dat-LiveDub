@@ -67,12 +67,15 @@
       .observe({ type: 'resource', buffered: true });
   } catch (_) {}
 
-  const player = () => document.getElementById('movie_player');
+  const player = () => {
+    const p = LiveDubPage.player();
+    if (!p || (p.getPlayerResponse && p.getVideoData)) return p;
+    const inner = p.querySelector && p.querySelector('.html5-video-player, #movie_player');
+    return inner || p;
+  };
 
   function currentVideoId() {
-    const p = player();
-    const d = p && p.getVideoData && p.getVideoData();
-    return (d && d.video_id) || new URL(location.href).searchParams.get('v') || '';
+    return LiveDubPage.videoId();
   }
 
   function playerResponse() {
@@ -82,7 +85,7 @@
     if (r && r.videoDetails && r.videoDetails.videoId === vid) return r;
     const init = window.ytInitialPlayerResponse;
     if (init && init.videoDetails && init.videoDetails.videoId === vid) return init;
-    return r || null;
+    return null;
   }
 
   function textOf(name) {
@@ -273,7 +276,8 @@
   async function load(want) {
     const vid = currentVideoId();
     const r = playerResponse();
-    const details = (r && r.videoDetails) || {};
+    if (!r) return { error: 'Trình phát chưa sẵn sàng.' };
+    const details = r.videoDetails || {};
     const base = {
       videoId: vid,
       url: location.href,

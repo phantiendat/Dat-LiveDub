@@ -51,7 +51,7 @@ final class DubSettings: ObservableObject {
     init() {
         tier = TranslateTier(rawValue: d.string(forKey: "tier") ?? "") ?? .omlx
         omlxURL = d.string(forKey: "omlxURL") ?? "http://127.0.0.1:8000/v1"
-        omlxModel = d.string(forKey: "omlxModel") ?? ""
+        omlxModel = d.string(forKey: "omlxModel") ?? "gemma-4-e4b-it-8bit"
         localModel = LocalModel(rawValue: d.string(forKey: "localModel") ?? "") ?? .gemma3_4B
         language = SourceLanguage(rawValue: d.string(forKey: "language") ?? "") ?? .english
         names = d.string(forKey: "names") ?? ""
