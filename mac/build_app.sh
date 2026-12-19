@@ -17,6 +17,9 @@ YAML
   OVERLAY_FLAGS=(-vfsoverlay build-support/overlay.yaml -Xcc -ivfsoverlay -Xcc build-support/overlay.yaml)
 fi
 
+# Keep build copies out of Spotlight and Launcher.
+mkdir -p build
+touch build/.metadata_never_index
 APP=build/Dat-LiveDub.app
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
@@ -38,4 +41,4 @@ cp -R extension "$APP/Contents/Resources/extension"
 codesign --force --sign - --identifier local.datlivedub.translator \
   -r='designated => identifier "local.datlivedub.translator"' "$APP" >/dev/null
 echo "✓ Xong: $PWD/$APP"
-echo "  Mở bằng: open \"$PWD/$APP\""
+echo "  Cài vào ~/Applications trước khi mở để dùng trong Launcher."
