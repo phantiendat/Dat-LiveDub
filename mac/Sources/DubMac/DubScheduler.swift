@@ -43,13 +43,7 @@ final class DubScheduler {
     static let seekThreshold: Double = 1.5
     /// Hạ tiếng video gốc trước khi đọc chừng này giây.
     static let duckLead: Double = 0.15
-    /// Câu trước còn ≤ chừng này giây (thật) là xong → cho đọc nốt, câu sau vào trễ một chút (đọc nhanh hơn để bù)
-    /// thay vì cắt ngang giữa chữ.
-    static let finishGrace: Double = 0.6
-    /// Cắt câu đang đọc thì nhỏ dần trong chừng này giây.
-    static let cutFade: Double = 0.15
-    /// Đang cho câu trước đọc nốt: câu sau chờ, không bị bỏ vì "trễ".
-    private var lettingFinish = false
+    static let cutFade: Double = 0.06
 
     init(clock: DubClock) {
         self.clock = clock
@@ -116,32 +110,16 @@ final class DubScheduler {
             return
         }
 
-        // Câu đang đọc chồng sang câu sau → đọc nốt nếu sắp xong, không thì nhỏ dần rồi cắt (hoặc dừng video chờ).
-        if !player.isPlaying { lettingFinish = false }
-        if let i = speaking, player.isPlaying, !lettingFinish, !player.fading {
+        let lead = player.outputLatency * clock.rate
+        if let i = speaking, player.isPlaying, overflow == .pauseVideo, !pausedForVoice {
             let stopAt = DubPlanner.hardStop(cues: store.cues, index: i)
-            // Bắt đầu nhỏ dần sớm hơn một chút để tắt hẳn đúng lúc câu sau vào.
-            if t >= stopAt - (player.outputLatency + Self.cutFade) * clock.rate {
-                switch overflow {
-                case .trim:
-                    if player.remaining <= Self.finishGrace + Self.cutFade {
-                        lettingFinish = true
-                        debugLog(String(format: "scheduler: cho câu %d đọc nốt (còn %.2f s)", i, player.remaining))
-                        break
-                    }
-                    debugLog("scheduler: cắt câu \(i) (chồng câu sau)")
-                    player.stop(fade: Self.cutFade)
-                case .pauseVideo:
-                    if !pausedForVoice {
-                        pausedForVoice = true
-                        pauseVideo()
-                        return
-                    }
-                }
+            if t >= stopAt - lead {
+                pausedForVoice = true
+                pauseVideo()
+                return
             }
         }
 
-        let lead = player.outputLatency * clock.rate
         // Hạ tiếng video gốc trước khi đọc ~150 ms.
         if !player.isPlaying, let j = (nextIndex..<min(nextIndex + 3, store.count)).first(where: { store[$0].state != .skipped }),
            store[j].start - Self.duckLead * clock.rate <= t, store[j].start + Self.maxWait > t, clipFor(j) != nil {
@@ -151,9 +129,27 @@ final class DubScheduler {
             let cue = store[nextIndex]
             if cue.state == .skipped || (cue.isTranslated && (cue.translation ?? "").isEmpty) { nextIndex += 1; continue }
             if cue.start - lead > t { break }
-            // Câu trước đang đọc nốt / đang nhỏ dần: chờ nó xong (không bỏ câu này vì trễ).
-            if player.isPlaying, lettingFinish || player.fading { break }
             if let clip = clipFor(nextIndex) {
+                // Chỉ cắt khi câu sau đã sẵn sàng. Tính hạn theo video để không cộng dồn
+                // thời gian chờ khi nhiều câu ngắn nối tiếp hoặc đồng hồ vừa cập nhật.
+                if player.isPlaying {
+                    if pausedForVoice || player.fading { break }
+                    let rate = max(0.25, clock.rate)
+                    let end = DubPlanner.hardStop(cues: store.cues, index: nextIndex)
+                    let nextSlot = (end - cue.start) / rate - player.outputLatency
+                    let late = (t - cue.start + lead) / rate
+                    let limit = DubPlanner.finishAllowance(nextVoice: clip.duration, nextSlot: nextSlot,
+                                                           base: baseSpeed, overrun: late + player.remaining)
+                    let left = limit - late
+                    if left > 0 {
+                        if left <= Self.cutFade, player.remaining > left {
+                            debugLog("scheduler: cắt câu \(speaking ?? -1) (chồng câu sau)")
+                            player.stop(fade: left)
+                        }
+                        break
+                    }
+                    debugLog("scheduler: hết thời gian chờ câu \(speaking ?? -1)")
+                }
                 play(index: nextIndex, cue: cue, clip: clip, now: t)
                 nextIndex += 1
                 break
@@ -170,15 +166,12 @@ final class DubScheduler {
     }
 
     private func play(index i: Int, cue: Cue, clip: VoiceClip, now t: Double) {
-        // Khe thời gian tính theo giây thật (video tua nhanh 1,5× thì khe ngắn lại).
         let rate = max(0.25, clock.rate)
-        // Khe = tới đầu câu kế tiếp (được đọc tràn sang khoảng lặng sau câu), không chỉ thời lượng câu.
         let stopAt = DubPlanner.hardStop(cues: store?.cues ?? [], index: i)
-        let slot = (stopAt.isFinite ? max(cue.duration, stopAt - cue.start) : cue.duration + 1.5) / rate
-        // Bắt đầu trễ (câu trước đọc nốt) thì đọc nhanh hơn một chút cho kịp (vẫn trong trần).
-        let late = max(0, t - cue.start) / rate
-        let speed = DubPlanner.speed(voiceSeconds: clip.duration, slot: max(0.3, slot - late), base: baseSpeed)
-        lettingFinish = false
+        let slot = stopAt.isFinite
+            ? DubPlanner.availableTime(now: t, nextStart: stopAt, rate: rate, outputLatency: player.outputLatency)
+            : (cue.duration + 1.5) / rate
+        let speed = DubPlanner.speed(voiceSeconds: clip.duration, slot: slot, base: baseSpeed)
         if player.isPlaying { player.stop() }
         pausedForVoice = false
         onStarted(i, cue.start, t)

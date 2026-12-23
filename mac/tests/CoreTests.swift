@@ -58,9 +58,65 @@ enum CoreTests {
         check(DubPlanner.speed(voiceSeconds: 2, slot: 3, base: 1) == 1, "giọng ngắn hơn khe → giữ tốc độ")
         check(abs(DubPlanner.speed(voiceSeconds: 3.9, slot: 2.7, base: 1) - 1.3) < 0.001, "dài hơn khe → nhanh lên")
         check(DubPlanner.speed(voiceSeconds: 10, slot: 2, base: 1) == 1.3, "trần ×1,3")
+        check(abs(DubPlanner.speed(voiceSeconds: 1.6, slot: 1.284, base: 1) - 1.6 / 1.284) < 0.001,
+              "không cộng thêm thời gian lấn sang câu kế")
+        check(DubPlanner.speed(voiceSeconds: 0.75, slot: 0.428, base: 1) == 1.3,
+              "câu ngắn dồn dập dùng hết tốc độ cho phép")
+        check(DubPlanner.speed(voiceSeconds: 2, slot: 1, base: 1.4) == 1.4,
+              "giữ tốc độ cao do người dùng chọn")
+        check(abs(DubPlanner.availableTime(now: 9.85, nextStart: 12, rate: 1, outputLatency: 0.15) - 1.85) < 0.001,
+              "tính cả trễ đầu ra và thời gian khởi động câu kế")
+        check(abs(DubPlanner.availableTime(now: 10.3, nextStart: 13, rate: 1.5, outputLatency: 0.15) - 1.5) < 0.001,
+              "tính từ thời điểm phát thực tế khi video chạy nhanh và câu trước lấn giờ")
+        check(DubPlanner.finishAllowance(nextVoice: 1.3, nextSlot: 1, base: 1, overrun: 0.2) == 0.15,
+              "thoại dồn dập: giới hạn chờ theo mốc gốc")
+        check(DubPlanner.finishAllowance(nextVoice: 1.29, nextSlot: 2.13, base: 1, overrun: 0.41) == 0.45,
+              "giữ đuôi từ ngắn nếu câu sau còn đủ thời gian để bù")
+        check(abs(DubPlanner.finishAllowance(nextVoice: 1.3, nextSlot: 1.25, base: 1, overrun: 0.21) - 0.25) < 0.001,
+              "không mượn nhiều hơn phần trống của câu sau")
+        check(DubPlanner.finishAllowance(nextVoice: 1, nextSlot: 3, base: 1, overrun: 0.6) == 0.15,
+              "câu quá dài: không kéo dài thời gian chờ nếu không đọc hết được")
         let cues = [Cue(id: 0, start: 0, end: 2, source: "a"), Cue(id: 1, start: 3, end: 4, source: "[x]", state: .skipped),
                     Cue(id: 2, start: 6, end: 8, source: "b")]
         check(DubPlanner.hardStop(cues: cues, index: 0) == 6, "được tràn qua câu bị bỏ, cắt ở câu kế")
+
+        print("DubPrefetch")
+        func prefetchCues(count: Int, seconds: Double) -> [Cue] {
+            (0..<count).map { i in
+                Cue(id: i, start: Double(i) * seconds, end: Double(i + 1) * seconds, source: "Cue \(i)")
+            }
+        }
+        let shortCues = prefetchCues(count: 100, seconds: 1.5)
+        let regularWindow = DubPrefetch.indices(cues: shortCues, from: 0, now: 0, playbackRate: 1)
+        check(regularWindow == Array(0..<12), "câu ngắn: dự trữ 18 s thay vì chỉ 5 câu")
+        check(DubPrefetch.indices(cues: shortCues, from: 0, now: 0, playbackRate: 0.5).count == 6,
+              "video chậm: ít câu hơn vẫn đủ 18 s thời gian thật")
+        check(DubPrefetch.indices(cues: shortCues, from: 0, now: 0, playbackRate: 2).count == 14,
+              "video nhanh: tăng dự trữ nhưng không quá 14 câu")
+        check(DubPrefetch.indices(cues: prefetchCues(count: 100, seconds: 8), from: 0, now: 0, playbackRate: 1).count == 5,
+              "câu dài: giữ tối thiểu 5 câu")
+        let sparseCues = prefetchCues(count: 100, seconds: 40)
+        check(DubPrefetch.indices(cues: sparseCues, from: 0, now: 0, playbackRate: 1) == [0, 1, 2],
+              "không vượt khoảng dịch trước 90 s để đạt đủ 5 câu")
+        var skippedCues = shortCues
+        skippedCues[0].state = .skipped
+        let eligibleWindow = DubPrefetch.indices(cues: skippedCues, from: 0, now: 0, playbackRate: 1) { $0 != 1 }
+        check(eligibleWindow.first == 2 && eligibleWindow.last == 11 && eligibleWindow.count == 10,
+              "câu bị bỏ / không cần giọng không chiếm chỗ trong dự trữ")
+        check(DubPrefetch.indices(cues: shortCues, from: 50, now: 75, playbackRate: 1) == Array(50..<62),
+              "tua: dự trữ quanh vị trí mới")
+        check(DubPrefetch.indices(cues: shortCues, from: 98, now: 147, playbackRate: 1) == [98, 99],
+              "cuối video: nhận ít hơn 5 câu còn lại")
+        check(DubPrefetch.indices(cues: [], from: 0, now: 0, playbackRate: 1).isEmpty, "phụ đề rỗng: không dự trữ")
+        func prefetchBatch(_ ready: Int, target: Int = 12, start: Bool = false, fresh: Bool = false) -> Int {
+            DubPrefetch.translationBatchSize(startHold: start, fresh: fresh, ready: ready, target: target, standard: 10)
+        }
+        check(prefetchBatch(2, start: true) == 2, "khởi động: vẫn dịch lô 2 câu để phát sớm")
+        check(prefetchBatch(1) == 2, "dự trữ gần cạn: trả bản dịch sau 2 câu")
+        check(prefetchBatch(2) == 4 && prefetchBatch(11) == 4, "chưa đủ dự trữ: dịch lô 4 câu")
+        check(prefetchBatch(12) == 10 && prefetchBatch(12, fresh: true) == 4,
+              "đủ dự trữ: trả lô thường, chỗ chưa có ngữ cảnh vẫn giữ lô 4")
+        check(prefetchBatch(0, target: 0) == 10, "không còn câu cần giọng: không hạn chế bộ dịch")
 
         print("CueStore")
         let s = CueStore(videoId: "t", title: "", cues: cues)
@@ -104,6 +160,16 @@ enum CoreTests {
                                         "sau đó một lúc lâu rồi mới nói tiếp"],
               "ghép câu bị cắt khi xuống dòng, tách ở dấu câu, giữ lặng thật")
         check(joined[0].start == 10 && joined[1].start > 13 && joined[1].start < 15, "chia thời gian theo số chữ")
+
+        let quick = [F(start: 0, end: 3.6, text: "Go! We need to go now. Stay here.")]
+        let shortLine = SentenceMerger.splitLines(quick)
+        check(shortLine.map(\.text) == ["Go! We need to go now.", "Stay here."],
+              "giữ lời ngắn trong cùng dòng tự sinh, không tạo khe dưới nửa giây")
+        check(shortLine.first?.start == 0 && shortLine.last?.end == 3.6,
+              "không đổi biên thời gian gốc khi ghép từ ngắn")
+        let explicit = [F(start: 0, end: 0.3, text: "Wait!"), F(start: 0.3, end: 2, text: "Go now.")]
+        check(SentenceMerger.splitLines(explicit).map(\.text) == ["Wait!", "Go now."],
+              "không ghép lời có mốc riêng vào dòng sau")
 
         print("DubClock")
         let clk = DubClock()

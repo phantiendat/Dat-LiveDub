@@ -2,15 +2,25 @@ import Foundation
 
 /// Tính tốc độ đọc từng câu cho vừa khe thời gian, và đồng hồ phát theo vị trí video.
 public enum DubPlanner {
-    /// Trần tốc độ khi đọc nhanh để vừa khe (×1,5 đã bắt đầu nghe sai chữ).
-    /// Trần tốc độ đọc: quá ×1,3 giọng nghe vội, khó chịu.
     public static let maxSpeed: Double = 1.3
 
-    /// speed = clamp(dàiGiọng / (end − start + 0.3), base, 1.4).
-    /// `voiceSeconds` là độ dài giọng ở tốc độ ×1.
+    /// Hai câu dùng chung bộ phát. Phải phát xong câu này trước lúc ra lệnh cho câu kế.
+    /// Các mốc theo giây video, độ trễ đầu ra và kết quả theo giây thực.
+    public static func availableTime(now: Double, nextStart: Double, rate: Double, outputLatency: Double) -> Double {
+        (nextStart - now) / max(0.25, rate) - 2 * outputLatency
+    }
+
     public static func speed(voiceSeconds: Double, slot: Double, base: Double) -> Double {
-        let need = voiceSeconds / max(0.3, slot + 0.3)
+        let need = voiceSeconds / max(0.01, slot)
         return min(max(need, base), max(base, maxSpeed))
+    }
+
+    /// Cho đọc nốt một từ nếu câu kế vẫn có thể kết thúc đúng lịch.
+    /// Hạn luôn tính từ mốc gốc, không cộng dồn độ trễ của các câu trước.
+    public static func finishAllowance(nextVoice: Double, nextSlot: Double, base: Double, overrun: Double) -> Double {
+        let spare = nextSlot - nextVoice / max(base, maxSpeed)
+        let limit = min(0.45, max(0.15, spare))
+        return overrun <= limit ? limit : 0.15
     }
 
     /// Thời điểm (giây video) mà giọng của câu `i` phải dừng nếu đọc chưa xong:

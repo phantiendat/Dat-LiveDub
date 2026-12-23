@@ -92,12 +92,21 @@ public enum SentenceMerger {
             }
             let total = Double(text.count)
             var pos = 0
+            var first = 0
+            var a = f.start
             for (k, p) in parts.enumerated() {
-                let a = f.start + (end - f.start) * Double(pos) / total
                 pos += p.count + (cjk ? 0 : 1)
                 let b = k == parts.count - 1 ? end : f.start + (end - f.start) * min(Double(pos), total) / total
+                // Chỉ ghép khi mốc là ước lượng trong cùng dòng. Một tiếng cảm thán
+                // quá ngắn không đủ thời gian để khởi động một đoạn giọng riêng.
+                if k + 1 < parts.count, b - a < 0.5, wordCount([p], cjk: cjk) <= 1,
+                   !BatchTranslator.isSoundTag(p), !BatchTranslator.isSoundTag(parts[k + 1]) {
+                    continue
+                }
                 out.append(CaptionParser.Fragment(start: a, end: max(b, a + 0.05),
-                                                  text: p.trimmingCharacters(in: .whitespaces)))
+                                                  text: join(Array(parts[first...k]), cjk: cjk)))
+                first = k + 1
+                a = b
             }
         }
         return out

@@ -405,7 +405,16 @@ final class DubController: ObservableObject {
         if source == .chrome, !far, i < from || store[i].start > t + Self.translateAhead { return .wait }
         // Khi khởi động, dịch hai câu trước để có thể phát sớm.
         let fresh = i >= from && (i == from || !store[i - 1].isTranslated)
-        let size = startHold ? 2 : (fresh ? 4 : BatchTranslator.batchSize)
+        var size = startHold ? 2 : (fresh ? 4 : BatchTranslator.batchSize)
+        if usesTimePrefetch {
+            let window = voicePrefetchIndices(store, now: t)
+            // Ngoài khoảng giọng đang cần thì dịch tiếp bình thường, không chờ bộ giọng ở xa.
+            if let last = window.last, i <= last {
+                let ready = window.prefix { validClip($0) != nil }.count
+                size = DubPrefetch.translationBatchSize(startHold: startHold, fresh: fresh, ready: ready,
+                                                        target: window.count, standard: BatchTranslator.batchSize)
+            }
+        }
         var batch: [Int] = []
         var j = i
         while j < store.count, open(j), batch.count < size {
@@ -435,7 +444,12 @@ final class DubController: ObservableObject {
             // Thời gian để đọc = tới đầu câu kế tiếp (được tràn sang khoảng lặng), tối đa thời lượng câu + 1,5 s.
             let items = batch.map { k -> BatchTranslator.Item in
                 let next = k + 1 < store.count ? store[k + 1].start : store[k].end + 1.5
-                let avail = min(max(store[k].duration, next - store[k].start), store[k].duration + 1.5)
+                var avail = min(max(store[k].duration, next - store[k].start), store[k].duration + 1.5)
+                if usesTimePrefetch && settings.tier == .omlx {
+                    // Gemma nhận giới hạn lời theo thời gian thực trước khi VieNeu tạo giọng.
+                    let gap = min(avail, next - store[k].start) / max(0.25, clock.rate)
+                    avail = max(0.5, gap - scheduler.player.outputLatency)
+                }
                 return BatchTranslator.Item(text: store[k].source, seconds: avail)
             }
             status = "Đang dịch câu \(i + 1)–\(batch.last! + 1) / \(store.count)…"
@@ -534,6 +548,27 @@ final class DubController: ObservableObject {
     /// Số câu kế tiếp luôn có sẵn giọng.
     static let prefetchCount = 5
 
+    /// Chỉ tăng dự trữ cho VieNeu thật sự chạy tại máy này; giữ hàng đợi cũ cho các chế độ khác.
+    private var usesTimePrefetch: Bool {
+        source == .chrome && !settings.useRemote && (currentSynth as? NeuralBackend)?.kind == .vieneu
+    }
+
+    private func voicePrefetchIndices(_ store: CueStore, now t: Double) -> [Int] {
+        if usesTimePrefetch {
+            return DubPrefetch.indices(cues: store.cues, from: scheduler.nextIndex, now: t,
+                                       playbackRate: clock.rate, lookahead: Self.translateAhead) {
+                !self.noVoiceNeeded($0, store, now: t)
+            }
+        }
+        var result: [Int] = []
+        var i = scheduler.nextIndex
+        while i < store.count, result.count < Self.prefetchCount {
+            if !noVoiceNeeded(i, store, now: t) { result.append(i) }
+            i += 1
+        }
+        return result
+    }
+
     private func speechText(_ cue: Cue) -> String? {
         guard cue.isTranslated, let t = cue.translation, !t.isEmpty else { return nil }
         var s = filter?.forSpeech(t) ?? t
@@ -568,6 +603,18 @@ final class DubController: ObservableObject {
     func prefetch() {
         guard let store else { return }
         let synth = currentSynth
+        let t = clock.time()
+        let from = scheduler.nextIndex
+        let window = voicePrefetchIndices(store, now: t)
+        let timePrefetch = usesTimePrefetch
+        // Sau khi tua lùi, bỏ cả giọng nằm xa phía trước của vị trí cũ.
+        for k in clips.keys where k < from - 2 || (timePrefetch && k >= from && !window.contains(k)) {
+            clips.removeValue(forKey: k)
+        }
+        if timePrefetch {
+            let ready = window.filter { validClip($0) != nil }.count
+            if live.voicedAhead != ready { live.voicedAhead = ready }
+        }
         // Giọng trên máy: một câu một lúc (như 1.4.8). Máy ngoài: bằng số luồng giọng của server (câu sau làm song song).
         let limit = (synth as? RemoteSynth)?.parallel ?? 1
         if let oldest = synthBusy.min(by: { $0.value < $1.value }) {
@@ -579,20 +626,12 @@ final class DubController: ObservableObject {
             }
             if synthBusy.count >= limit { return }
         }
-        let t = clock.time()
-        let from = scheduler.nextIndex
-        // Bỏ giọng của các câu đã qua để đỡ tốn RAM.
-        for k in clips.keys where k < from - 2 { clips.removeValue(forKey: k) }
         var ready = 0
-        var i = from
-        var looked = 0
-        while i < store.count, looked < Self.prefetchCount {
+        for i in window {
             let cue = store[i]
-            if noVoiceNeeded(i, store, now: t) { i += 1; continue }
-            looked += 1
             guard let key = clipKey(cue), let text = speechText(cue) else { break }   // chưa dịch: chờ
-            if clips[i]?.key == key { ready += 1; i += 1; continue }
-            if synthBusy[i] != nil { i += 1; continue }   // đang chờ giọng câu này: xét câu sau
+            if clips[i]?.key == key { ready += 1; continue }
+            if synthBusy[i] != nil { continue }   // đang chờ giọng câu này: xét câu sau
             synthBusy[i] = Date()
             let gen = generation
             let idx = i
@@ -613,9 +652,8 @@ final class DubController: ObservableObject {
                 self.prefetch()
             }
             if synthBusy.count >= limit { break }
-            i += 1
         }
-        if live.voicedAhead != ready { live.voicedAhead = ready }
+        if !timePrefetch, live.voicedAhead != ready { live.voicedAhead = ready }
     }
 
     // MARK: - Điều khiển "video giả"
@@ -952,9 +990,10 @@ final class DubController: ObservableObject {
         // Câu bộ phát đã đọc (hoặc đang đọc) thì không cần giọng nữa. Bộ phát vào câu sớm hơn giờ đặt vài trăm ms
         // (bù độ trễ loa), giọng câu đó còn bị xoá khỏi bộ nhớ → không bỏ qua thì chờ mãi một giọng không bao giờ làm lại.
         k = max(k, scheduler.nextIndex)
+        let horizon = usesTimePrefetch ? t + Self.translateAhead : .infinity
         var ready = 0, total = 0
         var next: Int?
-        while k < store.count, total < n {
+        while k < store.count, total < n, store[k].start <= horizon {
             if !noVoiceNeeded(k, store, now: t) {
                 if next == nil { next = k }
                 total += 1
