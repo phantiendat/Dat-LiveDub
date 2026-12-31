@@ -15,9 +15,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>3.0.2</string>
+	<string>3.1.0</string>
 	<key>CFBundleVersion</key>
-	<string>20</string>
+	<string>21</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>14.0</string>
 	<key>NSAppTransportSecurity</key>
@@ -29,6 +29,10 @@
 	<true/>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Dat-LiveDub kết nối máy khác trong mạng nhà để dịch và tạo giọng đọc (TA-LiveSub Server, LM Studio).</string>
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>Dat-LiveDub nghe lời thoại trong trình duyệt bạn chọn để dịch và lồng tiếng Việt.</string>
+	<key>NSScreenCaptureUsageDescription</key>
+	<string>Dat-LiveDub dùng ScreenCaptureKit để nhận âm thanh trình duyệt khi video thiếu phụ đề.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Dat-LiveDub cần nghe micro / thiết bị ngoài để dịch và lồng tiếng lời nói.</string>
 	<key>NSPrincipalClass</key>

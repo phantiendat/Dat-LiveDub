@@ -40,6 +40,8 @@ final class DubController: ObservableObject {
     let clock = DubClock()
     let scheduler: DubScheduler
     let bridge = BridgeServer()
+    @Published private(set) var speech: LiveSpeech?
+    private var speechVideoLength: Double = 0
 
     /// Nguồn phụ đề đang dùng.
     enum Source { case manual, chrome }
@@ -142,6 +144,14 @@ final class DubController: ObservableObject {
             self.clock.play(); self.syncClockState()
         }
         setUpBridge()
+        NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didTerminateApplicationNotification)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] note in
+                guard let self, let browser = self.speech?.browser,
+                      let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                      app.bundleIdentifier == browser.bundleID else { return }
+                self.stopSpeech()
+            }.store(in: &sinks)
         remoteSession.onState = { [weak self] _ in
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.linkStateChanged() } }
         }
@@ -179,9 +189,9 @@ final class DubController: ObservableObject {
         scheduler.volume = Float(settings.volume)
         // Đang hạ tiếng video gốc mà người dùng kéo thanh → áp dụng ngay (trước đây chỉ áp dụng ở lần hạ tiếng sau,
         // video nói liên tục thì gần như không bao giờ → kéo thanh "không có tác dụng").
-        if ducked, sentDuckVolume != settings.duckVolume {
-            sentDuckVolume = settings.duckVolume
-            bridge.send("duck", ["volume": settings.duckVolume])
+        if ducked, sentDuckVolume != duckLevel {
+            sentDuckVolume = duckLevel
+            bridge.send("duck", ["volume": duckLevel])
         }
         scheduler.overflow = settings.overflow
         filter = settings.liveFilter ? WordFilter() : nil
@@ -275,6 +285,7 @@ final class DubController: ObservableObject {
     }
 
     private func load(cues parsed: [Cue], videoId id: String, title: String) {
+        stopSpeech()
         generation += 1
         translationFailure = nil
         bufferingDisabled = false
@@ -571,6 +582,10 @@ final class DubController: ObservableObject {
 
     private func speechText(_ cue: Cue) -> String? {
         guard cue.isTranslated, let t = cue.translation, !t.isEmpty else { return nil }
+        return liveText(t)
+    }
+
+    func liveText(_ t: String) -> String? {
         var s = filter?.forSpeech(t) ?? t
         // Ký hiệu đổi người nói (">>", "»") còn sót trong bản dịch / cache cũ: không đọc thành tiếng.
         s = s.replacingOccurrences(of: "[<>«»]+", with: " ", options: .regularExpression)
@@ -698,6 +713,7 @@ final class DubController: ObservableObject {
         // Extension im quá 2 giây (tab bị treo / đóng ngang) → coi như video dừng.
         if source == .chrome, clock.playing, Date().timeIntervalSince(bridge.lastStateAt ?? .distantPast) > 2 {
             clock.pause()
+            speech?.sync()
         }
         checkHold()
         if abs(t - now) > 0.04 { now = t }
@@ -733,7 +749,10 @@ final class DubController: ObservableObject {
             }
         }
         if let c = validClip(i) { play(c); return }
-        currentSynth.synthesize(text) { clip in if let clip { play(clip) } }
+        let gen = generation
+        currentSynth.synthesize(text) { [weak self] clip in
+            if let clip, self?.generation == gen { play(clip) }
+        }
     }
 
     func exportSRT() {
@@ -771,6 +790,7 @@ final class DubController: ObservableObject {
     }
 
     func shutdown() {
+        stopSpeech()
         translateTask?.cancel()
         unduck(after: 0)
         LlamaServer.shared.stop()
@@ -935,16 +955,62 @@ final class DubController: ObservableObject {
         bridge.send("progress", info)
     }
 
+    // MARK: - Video trực tuyến không có phụ đề
+
+    private func clearTranscript() {
+        leaveChrome()
+        store = nil
+        videoLanguage = .english
+        clips.removeAll()
+        speakingIndex = nil
+        translatedCount = 0
+        premiumCount = 0
+        translationFailure = nil
+        live.voicedAhead = 0
+        lagText = ""
+        cues = []
+        clock.set(time: 0, playing: false, rate: 1)
+    }
+
+    func startSpeech(_ browser: BrowserSpeech.Browser) {
+        guard speech == nil, source == .manual || cues.isEmpty else { return }
+        if source == .manual {
+            clearTranscript()
+            title = browser.rawValue
+            videoURL = ""
+        }
+        let session = LiveSpeech(owner: self)
+        speech = session
+        session.start(browser)
+    }
+
+    func stopSpeech() {
+        guard let speech else { return }
+        speech.stop()
+        self.speech = nil
+        status = "Đã dừng nghe âm thanh trình duyệt."
+    }
+
+    func speechVolume(_ active: Bool) {
+        if active { duck() } else { unduck(after: 0) }
+    }
+
     private func handleVideo(_ v: BridgeServer.VideoPayload) {
-        source = .chrome
-        videoURL = v.url
         guard !v.cues.isEmpty else {
-            leaveChrome()
+            if source == .chrome, v.videoId == chromeVideoId, store == nil { return }
+            clearTranscript()
             source = .chrome
+            chromeVideoId = v.videoId
+            speechVideoLength = v.durationSec
+            videoURL = v.url
             title = v.title
-            status = "Video này không có phụ đề. Nghe âm thanh máy (nguồn B) sẽ có ở giai đoạn 4."
+            if let st = bridge.lastState, st.videoId == v.videoId { handleState(st) }
+            status = "Không có phụ đề. Chọn trình duyệt rồi bấm “Nghe bằng Nemotron” trong Dat-LiveDub."
             return
         }
+        stopSpeech()
+        source = .chrome
+        videoURL = v.url
         let lang = SourceLanguage.from(code: v.lang) ?? .other
         let cjk = lang.isCJK
         let cues = v.kind == "asr"
@@ -1104,9 +1170,13 @@ final class DubController: ObservableObject {
         if let e = expectPlaying {
             if st.playing == e || Date() > expectUntil { expectPlaying = nil } else { return }
         }
+        let jumped = abs(st.time - clock.time()) > 0.8
         if clock.sync(time: st.time, playing: st.playing, rate: st.rate) {
             playing = clock.playing
             rate = clock.rate
+            // YouTube báo độ dài làm tròn đến giây.
+            let ended = !st.playing && speechVideoLength > 0 && abs(st.time - speechVideoLength) < 1
+            speech?.sync(reset: jumped, ended: ended)
         }
     }
 
@@ -1118,6 +1188,8 @@ final class DubController: ObservableObject {
 
     /// Thôi lồng tiếng video Chrome hiện tại (giữ danh sách câu để xem lại).
     private func leaveChrome() {
+        stopSpeech()
+        expectPlaying = nil
         generation += 1
         translateGen += 1
         translateTask?.cancel()
@@ -1146,10 +1218,12 @@ final class DubController: ObservableObject {
         guard source == .chrome, !ducked else { return }
         ducked = true
         duckCount += 1
-        sentDuckVolume = settings.duckVolume
-        bridge.send("duck", ["volume": settings.duckVolume])
+        sentDuckVolume = duckLevel
+        bridge.send("duck", ["volume": duckLevel])
     }
 
+    // Không tắt hẳn tiếng gốc khi chính nó là đầu vào nhận dạng.
+    private var duckLevel: Double { speech == nil ? settings.duckVolume : max(0.25, settings.duckVolume) }
     private var sentDuckVolume: Double = -1
 
     private func unduck(after delay: Double) {

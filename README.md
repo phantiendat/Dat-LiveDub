@@ -3,7 +3,7 @@
 Fork của [TA-LiveDub](https://github.com/AnhNgo18/TA-LiveDub); giữ giấy phép, tác giả và hành vi lồng tiếng theo phụ đề. Nhánh phát triển cho Apple Silicon, chưa phát hành/kiểm thử trên Mac thật.
 
 - Mac app và extension Chromium (Brave/Chrome/Edge) gọi oMLX/Gemma 4 E4B 8-bit và **cùng dịch vụ VieNeu** với [Dat-LiveSub](https://github.com/phantiendat/Dat-LiveSub/tree/mac-local-ai).
-- Mặc định không tải/cài thêm Gemma hay VieNeu trong Dat-LiveDub; lựa chọn tích hợp cũ chỉ dùng khi chủ máy tự chọn. WhisperX không cần khi video có phụ đề; clip không có phụ đề chưa được hỗ trợ ASR trong extension, dùng Dat-LiveSub.
+- Dat-LiveDub dùng phụ đề YouTube sẵn có nếu có. Khi thiếu phụ đề, chọn **Nghe bằng Nemotron** trong app Mac để nhận dạng tiếng Anh từ âm thanh trình duyệt, dịch bằng oMLX và đọc bằng VieNeu.
 - Xem [hướng dẫn Mac và extension](mac/README.md). Windows và extension Windows ở thư mục gốc giữ nguyên.
 
 ## Tài liệu gốc TA-LiveDub (tham khảo)

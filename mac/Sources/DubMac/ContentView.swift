@@ -322,24 +322,65 @@ struct MainPanel: View {
     @EnvironmentObject var c: DubController
     @State private var srtText = ""
     @State private var showInput = false
+    @AppStorage("nemotronBrowser") private var browser = BrowserSpeech.Browser.brave
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             header
-            if (showInput || c.cues.isEmpty) && c.source != .chrome { inputCard } else { HeroCard(onPaste: { showInput = true }) }
-            if !c.cues.isEmpty {
+            if c.cues.isEmpty || (c.source == .manual && !c.playing && !showInput) {
+                speechCard
+            }
+            if let speech = c.speech {
+                SpeechPreview(speech: speech)
+                Spacer(minLength: 0)
+            } else if !c.cues.isEmpty {
+                if showInput && c.source == .manual { inputCard } else { HeroCard(onPaste: { showInput = true }) }
                 PlayerBar()
                 CueList()
+            } else if c.source == .manual {
+                inputCard
+                Spacer(minLength: 0)
             } else {
-                EmptyHint().frame(maxHeight: .infinity)
+                Spacer(minLength: 0)
             }
         }
+    }
+
+    private var speechCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SectionTitle(text: "Video không có phụ đề · Anh → Việt")
+            if c.source == .chrome {
+                Text(c.title).font(.headline).lineLimit(2)
+            }
+            HStack {
+                Picker("Trình duyệt", selection: $browser) {
+                    ForEach(BrowserSpeech.Browser.allCases, id: \.self) { option in
+                        Text(option.rawValue).tag(option)
+                    }
+                }.labelsHidden().frame(width: 140).disabled(c.speech != nil)
+                Spacer()
+                if c.speech != nil {
+                    Button("Dừng nghe") { c.stopSpeech() }.buttonStyle(PillButtonStyle())
+                } else {
+                    Button("Nghe bằng Nemotron") {
+                        showInput = false
+                        c.startSpeech(browser)
+                    }.buttonStyle(PillButtonStyle(prominent: true))
+                }
+            }
+            Text("Nghe tất cả các tab trong \(browser.rawValue). Chỉ bật tiếng video cần dịch. Dùng oMLX và VieNeu trên máy.")
+                .font(.caption).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
+            if c.cues.isEmpty {
+                Text(c.status).foregroundStyle(Theme.cyan).font(.callout).textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }.card()
     }
 
     private var header: some View {
         HStack(alignment: .bottom) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("YOUTUBE · CHROME").font(.system(size: 11, weight: .medium)).kerning(5).foregroundStyle(Theme.gold)
+                Text("VIDEO TRỰC TUYẾN").font(.system(size: 11, weight: .medium)).kerning(5).foregroundStyle(Theme.gold)
                 Text("Lồng tiếng Việt").font(Theme.heading(28)).foregroundStyle(.white)
             }
             Spacer()
@@ -464,16 +505,24 @@ struct HeroCard: View {
 }
 
 /// Chưa có video: hướng dẫn ngắn.
-struct EmptyHint: View {
+struct SpeechPreview: View {
+    @ObservedObject var speech: LiveSpeech
+
     var body: some View {
-        VStack(spacing: 14) {
-            LogoMark(size: 70).opacity(0.85)
-            Text("Mở video YouTube trong Brave/Chrome/Edge").font(Theme.heading(18)).foregroundStyle(.white)
-            Text("Bấm biểu tượng Dat-LiveDub trên thanh trình duyệt → \"Lồng tiếng video này\".\nApp tự dịch và đọc giọng Việt theo video.")
-                .multilineTextAlignment(.center).font(.system(size: 13)).foregroundStyle(Theme.text2)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .card()
+        VStack(alignment: .leading, spacing: 12) {
+            Label("Nemotron · Tiếng Anh", systemImage: "waveform")
+                .foregroundStyle(Theme.gold)
+            Text(speech.english.isEmpty ? "…" : speech.english)
+                .foregroundStyle(Theme.text2).lineLimit(4).textSelection(.enabled)
+            Divider()
+            Label("VieNeu · Lời đọc gần nhất", systemImage: "speaker.wave.2")
+                .foregroundStyle(Theme.cyan)
+            Text(speech.vietnamese.isEmpty ? "…" : speech.vietnamese)
+                .font(.title3).lineLimit(5).textSelection(.enabled)
+            if speech.skipped > 0 {
+                Text("Đã bỏ qua \(speech.skipped) đoạn trễ hoặc không hợp lệ.").font(.caption)
+            }
+        }.frame(maxWidth: .infinity, alignment: .leading).card()
     }
 }
 
